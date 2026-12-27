@@ -4,7 +4,7 @@ use asw_core::coast::CoastlineIndex;
 use asw_core::h3::{cell_boundary, cell_center, cell_polygon};
 use asw_core::passages::{Passage, ZONE_RESOLUTION};
 use asw_core::{CASCADE, H3_RES_BASE, H3_RES_LEAF};
-use geo::LineString;
+use geo::{LineString, Scale};
 use h3o::geom::{ContainmentMode, TilerBuilder};
 use h3o::{CellIndex, Resolution};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -248,12 +248,15 @@ pub fn generate_cells(
                 // Expand to children
                 let pb =
                     make_progress(current.len(), &format!("zone refining to res-{}", next_res));
-                // In passage zones, keep ALL children (including "all land")
-                // because narrow waterways only become visible at high resolutions.
+                // In passage zones, a parent keeps all its children, "all land"
+                // ones too, because narrow waterways only become visible at high
+                // resolutions. A parent well inside the land has none: no
+                // descendant of it can reach water.
                 let expanded: Vec<CellIndex> = current
                     .par_iter()
+                    .inspect(|_| pb.inc(1))
+                    .filter(|&&parent_cell| !deep_inland(parent_cell, land))
                     .flat_map(|&parent_cell| {
-                        pb.inc(1);
                         parent_cell.children(next_resolution).collect::<Vec<_>>()
                     })
                     .collect();
@@ -265,7 +268,7 @@ pub fn generate_cells(
                         expanded.len(),
                         &format!("zone classifying res-{}", next_res),
                     );
-                    // In passage zones, never drop "all land" cells — refine them
+                    // "All land" cells count as straddle here and are refined
                     let (pure, straddle) = classify(&expanded, land, &pb);
                     pb.finish_and_clear();
 
@@ -441,6 +444,13 @@ fn classify_by_parent(
         .partition_map(|(cell, pure)| split(cell, pure))
 }
 
+/// Is the cell, with a wide margin around it, inside one land polygon?
+/// H3 descendants stick out of their ancestor by less than a fifth of its
+/// radius, so the margin of half a radius covers them all.
+fn deep_inland(cell: CellIndex, land: &LandIndex) -> bool {
+    land.contains_polygon(&cell_polygon(cell).scale(1.5))
+}
+
 /// Approximate circumradius (center-to-vertex) in degrees for each H3 resolution.
 fn cell_radius_deg(cell: CellIndex) -> f64 {
     match cell.resolution() as u8 {
@@ -571,6 +581,22 @@ mod tests {
                     in_passage_corridor(ancestor, &[corridor]),
                     "res-{r} ancestor of {cell} not protected"
                 );
+            }
+        }
+    }
+
+    /// `deep_inland` drops a cell with all its descendants, so its margin must
+    /// hold every one of them.
+    #[test]
+    fn deep_inland_margin_holds_every_descendant() {
+        use geo::Intersects;
+        for (lat, lon) in [(37.9, 23.0), (54.1, 9.4), (9.1, -79.7), (-35.0, 150.0)] {
+            let cell = h3o::LatLng::new(lat, lon).unwrap().to_cell(Resolution::Ten);
+            let margin = cell_polygon(cell).scale(1.5);
+            for child in cell.children(Resolution::Fourteen) {
+                for p in cell_polygon(child).exterior().coords() {
+                    assert!(margin.intersects(p), "{child} reaches out of {cell}");
+                }
             }
         }
     }

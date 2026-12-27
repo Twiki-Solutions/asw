@@ -1,6 +1,7 @@
 pub mod canal_water;
 pub mod cells;
 pub mod coastline;
+pub mod edge_index;
 pub mod edges;
 pub mod land_index;
 pub mod pipeline;
