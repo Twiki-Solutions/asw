@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Ports on rivers and in lagoons that are now reached by water: Rotterdam, Antwerp, Hamburg, Southampton, Montreal, Norfolk, Savannah, Chattogram, Yangon, Bangkok, Ho Chi Minh City, Mombasa and Abidjan. Before, a route jumped over land from the port to the nearest water in the graph (Hamburg to the Baltic, for example). They need a rebuilt graph.
+- The build also takes passage water tagged `water=harbour`, `water=estuary` or `water=lagoon`, and water without a `water` tag from 1 km².
+
 ### Changed
 
+- Passages that share an extract now read it once in the graph build.
 - The graph build is much faster and gives the same graph. It keeps the edges of each land polygon in small groups, so a cell is tested only against the edges near it, and it drops cells deep inland before it splits them. Hamburg took 10 s instead of 92 s, the Corinth region 5 s instead of 59 s.
 - The mobile `Graph.route` rounds `distance_nm` to 0.1 nm, the same as the HTTP `/route` response. Before, it returned the full value, although the two results are meant to be the same.
 - Routes with a shore buffer are found faster. The clearance check in smoothing now skips coastline segments that are farther from the leg than the nearest one found so far. On the planet graph with a 1 nm buffer the bench routes take 1 to 38 % less time (English Channel 2.3 ms to 1.7 ms, Dardanelles 20.8 ms to 15.6 ms, Rotterdam-Singapore 551 ms to 520 ms). All 23 bench routes are the same as before, with and without a buffer.
