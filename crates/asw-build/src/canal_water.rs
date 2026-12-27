@@ -29,7 +29,7 @@ const WATER_TYPES: &[&str] = &[
 const MIN_UNTAGGED_KM2: f64 = 1.0;
 
 /// Does the polygon belong in the graph, by its `water=` tag ("" for none)?
-fn is_canal_water(tag: &str, poly: &Polygon<f64>) -> bool {
+fn is_passage_water(tag: &str, poly: &Polygon<f64>) -> bool {
     WATER_TYPES.contains(&tag) || (tag.is_empty() && area_km2(poly) >= MIN_UNTAGGED_KM2)
 }
 
@@ -168,7 +168,7 @@ fn extract_water(url: &str, corridors: &[Bbox], work_dir: &Path) -> Result<Vec<P
     let features = std::fs::read_to_string(&geojson_path)?;
     let polygons = features
         .par_lines()
-        .map(|line| canal_polygons(line, corridors))
+        .map(|line| passage_polygons(line, corridors))
         .collect::<Result<Vec<_>>>()?
         .concat();
 
@@ -179,8 +179,8 @@ fn extract_water(url: &str, corridors: &[Bbox], work_dir: &Path) -> Result<Vec<P
     Ok(polygons)
 }
 
-/// The polygons of one GeoJSON feature that are canal water in a corridor.
-fn canal_polygons(line: &str, corridors: &[Bbox]) -> Result<Vec<Polygon<f64>>> {
+/// The polygons of one GeoJSON feature that are passage water in a corridor.
+fn passage_polygons(line: &str, corridors: &[Bbox]) -> Result<Vec<Polygon<f64>>> {
     let feature: geojson::Feature = line.parse().context("Failed to parse GeoJSON")?;
     let tag = |key: &str| {
         let value = feature.properties.as_ref().and_then(|p| p.get(key));
@@ -195,7 +195,7 @@ fn canal_polygons(line: &str, corridors: &[Bbox]) -> Result<Vec<Polygon<f64>>> {
     let mut polygons = geojson_geometry_to_polygons(&geometry.value);
     polygons.retain(|poly| {
         corridors.iter().any(|&c| polygon_intersects_bbox(poly, c))
-            && is_canal_water(tag("water"), poly)
+            && is_passage_water(tag("water"), poly)
     });
     Ok(polygons)
 }
@@ -248,16 +248,20 @@ mod tests {
     }
 
     #[test]
-    fn keeps_canal_water_by_tag_size_and_place() {
+    fn keeps_passage_water_by_tag_size_and_place() {
         let near = [Bbox::new(5.0, 5.0, 6.0, 6.0), Bbox::new(0.0, 0.0, 1.0, 1.0)];
         let count = |tags: &str, size: f64, corridors: &[Bbox]| {
-            canal_polygons(&square(tags, size), corridors)
+            passage_polygons(&square(tags, size), corridors)
                 .unwrap()
                 .len()
         };
         let river = r#""natural":"water","water":"river""#;
         assert_eq!(count(river, 0.001, &near), 1, "small, but a river");
         assert_eq!(count(river, 0.001, &near[..1]), 0, "outside the corridor");
+        for tag in ["harbour", "estuary", "lagoon"] {
+            let tags = format!(r#""natural":"water","water":"{tag}""#);
+            assert_eq!(count(&tags, 0.001, &near), 1, "{tag}");
+        }
         let untagged = r#""natural":"water""#;
         assert_eq!(count(untagged, 0.01, &near), 1, "1.2 km2");
         assert_eq!(count(untagged, 0.005, &near), 0, "0.3 km2");

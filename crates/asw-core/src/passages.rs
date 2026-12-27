@@ -47,7 +47,9 @@ impl From<(f64, f64, f64, f64)> for Bbox {
 /// generating flat-resolution corridor cells.
 pub struct Passage {
     pub name: &'static str,
-    /// Bounding box around the waterway.
+    /// Where cells are refined, usually a box around the waterway. It also picks
+    /// the water from the extract: every water polygon whose bounding box
+    /// overlaps it, whole. So a small box can bring in a long stretch of river.
     pub corridor: Bbox,
     /// Cascade refines to this resolution within zone
     pub leaf_resolution: u8,

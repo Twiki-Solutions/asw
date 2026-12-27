@@ -4,10 +4,11 @@
 //! millions of cells against it. `geo` walks every edge on each test. Here
 //! consecutive edges are grouped into boxes, and the groups into larger
 //! groups, so a test only looks at the edges near the cell. The answers are
-//! those of `geo::Intersects` and `geo::Contains`.
+//! those of `geo::Intersects` and `geo::Contains`, except that `contains` says
+//! no when the outlines touch.
 
 use geo::kernels::{Kernel, Orientation, RobustKernel};
-use geo::{BoundingRect, Contains, Coord, Intersects, Line, LineString, Polygon};
+use geo::{BoundingRect, Coord, Intersects, Line, LineString, Polygon};
 
 /// Edges per group, and groups per larger group.
 const GROUP: usize = 32;
@@ -85,7 +86,7 @@ impl RingIndex {
 
 /// Edge groups of every ring of a polygon: the exterior first, then the holes.
 #[derive(Clone, Debug)]
-pub struct EdgeIndex {
+pub struct LandEdges {
     rings: Vec<RingIndex>,
 }
 
@@ -93,23 +94,9 @@ fn rings(poly: &Polygon<f64>) -> impl Iterator<Item = &LineString<f64>> {
     std::iter::once(poly.exterior()).chain(poly.interiors())
 }
 
-fn orient(a: Coord<f64>, b: Coord<f64>, c: Coord<f64>) -> Orientation {
-    RobustKernel::orient2d(a, b, c)
-}
-
-/// Do the lines cross at a point inside both, with no end on the other line?
-fn cross_strictly(a: &Line<f64>, b: &Line<f64>) -> bool {
-    let sides = |l: &Line<f64>, m: &Line<f64>| {
-        let s = orient(l.start, l.end, m.start);
-        let e = orient(l.start, l.end, m.end);
-        s != e && s != Orientation::Collinear && e != Orientation::Collinear
-    };
-    sides(a, b) && sides(b, a)
-}
-
-impl EdgeIndex {
+impl LandEdges {
     pub fn new(poly: &Polygon<f64>) -> Self {
-        EdgeIndex {
+        LandEdges {
             rings: rings(poly).map(RingIndex::new).collect(),
         }
     }
@@ -132,7 +119,7 @@ impl EdgeIndex {
             .filter(|l| {
                 let up = l.start.y <= p.y && p.y < l.end.y;
                 let down = l.end.y <= p.y && p.y < l.start.y;
-                match orient(l.start, l.end, p) {
+                match RobustKernel::orient2d(l.start, l.end, p) {
                     Orientation::CounterClockwise => up,
                     Orientation::Clockwise => down,
                     Orientation::Collinear => false,
@@ -143,45 +130,27 @@ impl EdgeIndex {
             == 1
     }
 
-    /// Same answer as `land.intersects(cell)`. `cell` has no holes.
-    pub fn intersects(&self, land: &Polygon<f64>, cell: &Polygon<f64>) -> bool {
+    /// Does an edge of the land meet the cell or its outline?
+    fn meets_edge(&self, land: &Polygon<f64>, cell: &Polygon<f64>) -> bool {
         self.edges(land, cell_span(cell))
-            .any(|e| cell.exterior().lines().any(|c| c.intersects(&e)))
-            || land
-                .exterior()
-                .0
-                .first()
-                .is_some_and(|p| cell.intersects(p))
-            || self.holds_point(land, cell.exterior().0[0])
+            .any(|e| cell.intersects(&e))
     }
 
-    /// Same answer as `land.contains(cell)`. `cell` has no holes.
+    /// Same answer as `land.intersects(cell)`. `cell` has no holes.
+    pub fn intersects(&self, land: &Polygon<f64>, cell: &Polygon<f64>) -> bool {
+        self.meets_edge(land, cell) || self.holds_point(land, cell.exterior().0[0])
+    }
+
+    /// Is the cell inside the land, clear of its outline? `cell` has no holes.
     pub fn contains(&self, land: &Polygon<f64>, cell: &Polygon<f64>) -> bool {
-        let mut touches = false;
-        for e in self.edges(land, cell_span(cell)) {
-            // An end inside the cell: some of the cell is not land.
-            if cell.contains(&e.start) || cell.contains(&e.end) {
-                return false;
-            }
-            for c in cell.exterior().lines() {
-                if cross_strictly(&c, &e) {
-                    return false;
-                }
-                touches |= c.intersects(&e);
-            }
-        }
-        if touches {
-            // The outlines share a point without crossing: rare, so the
-            // full test decides.
-            return land.contains(cell);
-        }
-        self.holds_point(land, cell.exterior().0[0])
+        !self.meets_edge(land, cell) && self.holds_point(land, cell.exterior().0[0])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geo::Contains;
 
     /// Small deterministic generator, so a failure repeats.
     struct Rng(u64);
@@ -211,8 +180,11 @@ mod tests {
     }
 
     fn check(land: &Polygon<f64>, cell: &Polygon<f64>, seen: &mut [usize; 3]) {
-        let index = EdgeIndex::new(land);
-        let (hit, inside) = (land.intersects(cell), land.contains(cell));
+        let index = LandEdges::new(land);
+        let hit = land.intersects(cell);
+        let touches = land.exterior().intersects(cell.exterior())
+            || land.interiors().iter().any(|h| h.intersects(cell));
+        let inside = land.contains(cell) && !touches;
         assert_eq!(index.intersects(land, cell), hit, "intersects {cell:?}");
         assert_eq!(index.contains(land, cell), inside, "contains {cell:?}");
         seen[usize::from(hit) + usize::from(inside)] += 1;

@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use rstar::{Envelope, RTree, RTreeObject, AABB};
 use tracing::info;
 
-use crate::edge_index::EdgeIndex;
+use crate::land_edges::LandEdges;
 
 /// Rect→AABB-corners adapter over geo's `BoundingRect`.
 fn corners<G: BoundingRect<f64, Output = Option<geo::Rect<f64>>>>(g: &G) -> ([f64; 2], [f64; 2]) {
@@ -21,14 +21,14 @@ fn corners<G: BoundingRect<f64, Output = Option<geo::Rect<f64>>>>(g: &G) -> ([f6
 pub struct LandPolygon {
     pub polygon: Polygon<f64>,
     envelope: AABB<[f64; 2]>,
-    edges: EdgeIndex,
+    edges: LandEdges,
 }
 
 impl LandPolygon {
     pub fn new(polygon: Polygon<f64>) -> Self {
         let (min, max) = corners(&polygon);
         let envelope = AABB::from_corners(min, max);
-        let edges = EdgeIndex::new(&polygon);
+        let edges = LandEdges::new(&polygon);
         Self {
             polygon,
             envelope,
